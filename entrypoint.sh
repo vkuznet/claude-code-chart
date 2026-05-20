@@ -2,6 +2,10 @@
 set -euo pipefail
 
 LOGFILE=/tmp/ollama.log
+BLOG=/tmp/bifrost.log
+
+echo "Start Bifrost gateway ..."
+nohup bifrost -port 8080 > BLOG 2>&1 < /dev/null &
 
 echo "Starting Ollama server..."
 
