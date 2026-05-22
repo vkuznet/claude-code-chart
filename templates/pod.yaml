@@ -22,7 +22,7 @@ spec:
   initContainers:
     - name: install-tools
       image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-      command: ["/bin/bash", "/entrypoint/entrypoint.sh"]
+      command: ["/bin/bash", "-c", "echo 'init done'"]
       envFrom:
         - secretRef:
             name: {{ include "claude-code.secretName" . }}
@@ -38,8 +38,9 @@ spec:
       {{- end }}
       imagePullPolicy: {{ .Values.image.pullPolicy }}
 
-      #command: ["/bin/bash", "/entrypoint/entrypoint.sh"]
-      command: ["/bin/bash"]
+      {{- if not .Values.customImage }}
+      command: ["/bin/bash", "/entrypoint/entrypoint.sh"]
+      {{- end }}
 
       # ── Secrets injected as env-vars ──────────────────────────────────
       envFrom:
