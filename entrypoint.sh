@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -uo pipefail
 
 LOGFILE=/tmp/ollama.log
 BLOG=/tmp/bifrost.log
