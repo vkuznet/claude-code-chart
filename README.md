@@ -8,7 +8,8 @@ claude client will be installed via official install script.
 ## Build custom image
 
 ```
-# we can build custom claude image using provided Docker file
+# we can build custom claude image using provided Dockerfile
+# or you may use veknet/claudi-cli:latest image from docker hub
 
 # step 0: obtain github token from your repo (see settings)
 
