@@ -114,6 +114,88 @@ kubectl logs -n claude claude-code-claude-code -f
 
 ---
 
+### Example
+
+```
+# ──────────────────────────────────────────────────────────────────────────────
+# values-local.yaml  –  AI gateway example
+# Usage:
+#   helm install claude-code ./claude-code \
+#     -f values-local.yaml \
+#     --namespace claude \
+#     --create-namespace
+# ──────────────────────────────────────────────────────────────────────────────
+
+image:
+  tag: lts-slim
+# if we use plain debian image, see image.tag, then we can install Claude in it
+#installClaude: true
+
+customImage: ghcr.io/<username>/claude-cli:latest
+
+anthropic:
+  # Prefer creating the Secret outside Helm (kubectl create secret …)
+  # and referencing it here.  Example below uses inline for convenience.
+  existingSecret: ""
+  inlineSecret:
+    ANTHROPIC_AUTH_TOKEN: ...
+    ANTHROPIC_BASE_URL:   ...
+
+ollama:
+  secrets:
+    OLLAMA_API_KEY: sldkfjlskdfj
+
+models:
+  model:              "kimi"
+  defaultOpusModel:   "kimi"
+  defaultSonnetModel: "gemma"
+  defaultHaikuModel:  "gpt-oss"
+  smallFastModel:     "qwen3-small"
+  # setup env to override hardcoded claude settings
+  env:
+    ANTHROPIC_MODEL: "gpt-oss"
+    ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi"
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "gemma"
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: "gpt-oss"
+    ANTHROPIC_SMALL_FAST_MODEL: "qwen3-small"
+    CLAUDE_CODE_SUBAGENT_MODEL: "qwen3"
+
+
+flags:
+  disableExperimentalBetas: true   # required for gateway compat
+  disableTelemetry: true
+
+# Optional: set a prompt for non-interactive / CI use.
+# Leave empty ("") for an interactive session.
+prompt: ""
+# prompt: "Review the code in /workspace/project and suggest improvements"
+
+# Directories to mount into the container.
+# permission: rw  →  read-write
+# permission: ro  →  read-only
+mounts:
+  - hostPath: /path/GIT
+    containerPath: /work/cms
+    permission: ro
+
+namespace: claude
+
+resources:
+  requests:
+    cpu: "500m"
+    memory: "512Mi"
+  limits:
+    cpu: "2"
+    memory: "15Gi"
+
+# restartPolicy: Never   # one-shot (default)
+# restartPolicy: Always  # keep restarting (long-running interactive pod)
+restartPolicy: Never
+
+```
+
+---
+
 ## Production credential management
 
 Never commit tokens to version control.  Preferred patterns:
