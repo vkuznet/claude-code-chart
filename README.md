@@ -6,17 +6,55 @@ claude client will be installed via official install script.
 
 ---
 
-## Quick start
-This repositort provides `claude-helm` script to start your AI within
-container. Please use the following steps:
-- clone this repository `git clone git@github.com:vkuznet/claude-code-chart.git`
-- cd into this area `cd claude-code-chart`
-- `cp values.yaml values-local.yaml`
-- adjust your `values-local.yaml` to put your anthropic credentials and add any
-  local paths you want to grant access to
-- start your helm chart as following
-```
-./claude-helm local
+## Quick Start
+
+This repository provides the `claude-helm` script to launch Claude AI inside
+a Kubernetes container using Helm.
+
+### Steps
+
+1. **Clone the repository**
+   ```bash
+   git clone git@github.com:vkuznet/claude-code-chart.git
+   cd claude-code-chart
+   ```
+
+2. **Create your local values file**
+   ```bash
+   cp values.yaml values-local.yaml
+   ```
+
+3. **Edit `values-local.yaml`** — add your Anthropic credentials and any local
+   paths you want to mount into the container.
+
+4. **Deploy**
+
+   Pass either a short environment name (the script resolves it to
+   `values-<name>.yaml` in the repo directory) or an explicit file path:
+
+   ```bash
+   # by environment name
+   ./claude-helm local
+   ./claude-helm cornell
+
+   # by explicit file
+   ./claude-helm values-local.yaml
+   ./claude-helm /path/to/values-local.yaml
+   ```
+
+   The script will:
+   - Install the Helm chart into the `claude` namespace
+   - Wait for the pod to become ready
+   - Attach your terminal to the running container
+   - Automatically uninstall the chart when you detach or exit
+
+### Overriding the chart directory
+
+By default the script uses its own directory as the chart root. If you need to
+run it from a different location, set `CLAUDE_CHART_DIR`:
+
+```bash
+CLAUDE_CHART_DIR=/path/to/claude-code-chart claude-helm local
 ```
 
 ---
