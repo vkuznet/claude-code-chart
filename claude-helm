@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ── Configuration ────────────────────────────────────────────────────────────
+PROJECT_DIR="/Users/vk/CMS/DMWM/GIT/claude-code-chart"
+DEFAULT_WAIT=100
+
+usage() {
+  cat <<EOF
+Usage:
+  $(basename "$0") <environment>
+
+Description:
+  Deploys the claude-code Helm chart for the given environment, waits for the
+  pod to be ready, attaches to it, then uninstalls the chart on exit.
+
+Arguments:
+  environment    Name of the environment (e.g. cornell, nrp, training).
+                 A matching values-<environment>.yaml must exist in $PROJECT_DIR.
+
+Examples:
+  $(basename "$0") training
+  $(basename "$0") cornell
+EOF
+  exit 1
+}
+
+# ── Args ─────────────────────────────────────────────────────────────────────
+if [[ $# -ne 1 ]]; then
+  usage
+fi
+
+ENV="$1"
+VALUES_FILE="values-${ENV}.yaml"
+CHART_PATH="$PROJECT_DIR"
+
+# ── Preflight checks ─────────────────────────────────────────────────────────
+if [[ ! -d "$CHART_PATH" ]]; then
+  echo "Error: chart directory not found: $CHART_PATH" >&2
+  exit 1
+fi
+
+cd "$CHART_PATH" || { echo "Error: failed to cd into $CHART_PATH" >&2; exit 1; }
+
+if [[ ! -f "$VALUES_FILE" ]]; then
+  echo "Error: values file not found: ${CHART_PATH}/${VALUES_FILE}" >&2
+  exit 1
+fi
+
+# ── Extract Anthropic token ──────────────────────────────────────────────────
+TOKEN="$(grep -E 'ANTHROPIC_AUTH_TOKEN' "$VALUES_FILE" | awk '{print $2}' | tr -d '"')"
+if [[ -z "${TOKEN:-}" ]]; then
+  echo "Error: ANTHROPIC_AUTH_TOKEN not found in $VALUES_FILE" >&2
+  exit 1
+fi
+
+# ── Determine wait time based on image type ──────────────────────────────────
+if grep -qE '^customImage' "$VALUES_FILE" 2>/dev/null; then
+  img="$(grep -E '^customImage' "$VALUES_FILE")"
+  echo "Using custom image: $img"
+  WAIT_TIME=5
+else
+  echo "Using default debian image — claude will be installed at startup..."
+  WAIT_TIME=$DEFAULT_WAIT
+fi
+
+# ── Deploy ───────────────────────────────────────────────────────────────────
+echo "Deploying helm chart (environment: $ENV)..."
+helm install claude-code "$CHART_PATH" \
+  --namespace claude \
+  --create-namespace \
+  -f "$VALUES_FILE" \
+  --set-string anthropic.inlineSecret.ANTHROPIC_AUTH_TOKEN="$TOKEN"
+
+# ── Wait & attach ─────────────────────────────────────────────────────────────
+echo "Waiting ${WAIT_TIME}s for pod to be ready..."
+sleep "$WAIT_TIME"
+
+echo "Attaching to pod..."
+kubectl attach -it -n claude claude-code-claude-code
+
+# ── Cleanup ───────────────────────────────────────────────────────────────────
+echo "Uninstalling helm chart..."
+helm uninstall claude-code -n claude
