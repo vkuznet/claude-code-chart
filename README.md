@@ -5,6 +5,22 @@ You can build your own container or use default debian one where
 claude client will be installed via official install script.
 
 ---
+
+## Quick start
+This repositort provides `claude-helm` script to start your AI within
+container. Please use the following steps:
+- clone this repository `git clone git@github.com:vkuznet/claude-code-chart.git`
+- cd into this area `cd claude-code-chart`
+- `cp values.yaml values-local.yaml`
+- adjust your `values-local.yaml` to put your anthropic credentials and add any
+  local paths you want to grant access to
+- start your helm chart as following
+```
+./claude-helm local
+```
+
+---
+
 ## Build custom image
 
 ```
