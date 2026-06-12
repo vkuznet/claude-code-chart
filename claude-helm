@@ -2,26 +2,36 @@
 set -euo pipefail
 
 # ── Configuration ────────────────────────────────────────────────────────────
-PROJECT_DIR="/Users/vk/CMS/DMWM/GIT/claude-code-chart"
+# Use CLAUDE_CHART_DIR env var if set, otherwise use the directory containing
+# this script — so it works when run directly from the repo root.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${CLAUDE_CHART_DIR:-$SCRIPT_DIR}"
 DEFAULT_WAIT=100
 
 usage() {
-  cat <<EOF
+  cat <<'USAGE'
 Usage:
-  $(basename "$0") <environment>
+  claude-helm <environment>
+  claude-helm <values-file>
 
 Description:
-  Deploys the claude-code Helm chart for the given environment, waits for the
-  pod to be ready, attaches to it, then uninstalls the chart on exit.
+  Deploys the claude-code Helm chart, waits for the pod to be ready,
+  attaches to it, then uninstalls the chart on exit.
 
 Arguments:
-  environment    Name of the environment (e.g. cornell, nrp, training).
-                 A matching values-<environment>.yaml must exist in $PROJECT_DIR.
+  environment    Short name of the environment (e.g. local, cornell, nrp).
+                 The script looks for values-<environment>.yaml in the repo dir.
+  values-file    Explicit path to a values YAML file (e.g. values-local.yaml
+                 or /some/path/values-local.yaml).
+
+  Override the chart directory by setting CLAUDE_CHART_DIR:
+    CLAUDE_CHART_DIR=/path/to/chart claude-helm local
 
 Examples:
-  $(basename "$0") training
-  $(basename "$0") cornell
-EOF
+  claude-helm local
+  claude-helm values-local.yaml
+  claude-helm /path/to/values-local.yaml
+USAGE
   exit 1
 }
 
@@ -30,8 +40,20 @@ if [[ $# -ne 1 ]]; then
   usage
 fi
 
-ENV="$1"
-VALUES_FILE="values-${ENV}.yaml"
+ARG="$1"
+
+# If the argument ends in .yaml/.yml or contains a path separator, treat it as
+# an explicit file path; otherwise expand to values-<env>.yaml in the repo dir.
+if [[ "$ARG" == *.yaml || "$ARG" == *.yml || "$ARG" == */* ]]; then
+  if [[ "$ARG" = /* ]]; then
+    VALUES_FILE="$ARG"
+  else
+    VALUES_FILE="$(pwd)/$ARG"
+  fi
+else
+  VALUES_FILE="${PROJECT_DIR}/values-${ARG}.yaml"
+fi
+
 CHART_PATH="$PROJECT_DIR"
 
 # ── Preflight checks ─────────────────────────────────────────────────────────
@@ -40,10 +62,8 @@ if [[ ! -d "$CHART_PATH" ]]; then
   exit 1
 fi
 
-cd "$CHART_PATH" || { echo "Error: failed to cd into $CHART_PATH" >&2; exit 1; }
-
 if [[ ! -f "$VALUES_FILE" ]]; then
-  echo "Error: values file not found: ${CHART_PATH}/${VALUES_FILE}" >&2
+  echo "Error: values file not found: $VALUES_FILE" >&2
   exit 1
 fi
 
@@ -65,12 +85,15 @@ else
 fi
 
 # ── Deploy ───────────────────────────────────────────────────────────────────
-echo "Deploying helm chart (environment: $ENV)..."
+echo "Deploying helm chart (values: $VALUES_FILE)..."
 helm install claude-code "$CHART_PATH" \
   --namespace claude \
   --create-namespace \
   -f "$VALUES_FILE" \
   --set-string anthropic.inlineSecret.ANTHROPIC_AUTH_TOKEN="$TOKEN"
+
+# Uninstall on exit regardless of how the script ends (clean detach or Ctrl-C)
+trap 'echo "Uninstalling helm chart..."; helm uninstall claude-code -n claude' EXIT
 
 # ── Wait & attach ─────────────────────────────────────────────────────────────
 echo "Waiting ${WAIT_TIME}s for pod to be ready..."
@@ -78,7 +101,3 @@ sleep "$WAIT_TIME"
 
 echo "Attaching to pod..."
 kubectl attach -it -n claude claude-code-claude-code
-
-# ── Cleanup ───────────────────────────────────────────────────────────────────
-echo "Uninstalling helm chart..."
-helm uninstall claude-code -n claude
