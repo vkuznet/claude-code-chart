@@ -1,15 +1,34 @@
-# claude-code Helm chart
+# claude-code within container(s) or isolated environment
 
-Runs **Claude Code** (`claude` CLI) inside a Kubernetes Pod.  
+Runs **Claude Code** (`claude` CLI) inside a Kubernetes Pod or container. 
 You can build your own container or use default debian one where
-claude client will be installed via official install script.
+claude client will be installed via official install script. You can also
+use ollamge (open-source) models instread of Anthropic ones.
 
 ---
 
 ## Quick Start
 
-This repository provides the `claude-helm` script to launch Claude AI inside
-a Kubernetes container using Helm.
+This repository provides the `claude-helm, claude-docker, claude-apptainer` scripts 
+to launch Claude AI inside a Kubernetes container using Helm, docker or
+apptainer containers, respectively. To run either script you need to have
+values file (there is an example provided in this repository and see procedure
+below to create your own one):
+
+```
+# using docker CLI
+claude-docker <environment>
+claude-docker <values-file>
+
+# using apptainer CLI
+claude-apptainer <environment>
+claude-apptainer <values-file>
+
+# using helm chart
+claude-helm <environment>
+claude-helm <values-file>
+```
+
 
 ### Steps
 
