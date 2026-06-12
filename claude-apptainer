@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ── Configuration ────────────────────────────────────────────────────────────
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_DIR="${CLAUDE_CHART_DIR:-$SCRIPT_DIR}"
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  claude-apptainer <environment>
+  claude-apptainer <values-file>
+
+Description:
+  Runs the claude-code container via Apptainer (formerly Singularity),
+  replicating the Helm chart behaviour: injects Anthropic credentials as
+  environment variables and bind-mounts any paths listed under `mounts:`
+  in the values file.
+
+  The Docker image is pulled from docker://<image> and converted on first
+  use; subsequent runs reuse the cached .sif file in the repo directory.
+
+Arguments:
+  environment    Short name (e.g. local, cornell). Resolves to
+                 values-<environment>.yaml in the repo directory.
+  values-file    Explicit path to a values YAML file.
+
+  Override the repo directory:
+    CLAUDE_CHART_DIR=/path/to/repo claude-apptainer local
+
+  Override the SIF cache directory (default: repo dir):
+    CLAUDE_SIF_DIR=/scratch/sif claude-apptainer local
+
+Examples:
+  claude-apptainer local
+  claude-apptainer values-local.yaml
+USAGE
+  exit 1
+}
+
+# ── Args ─────────────────────────────────────────────────────────────────────
+[[ $# -ne 1 ]] && usage
+
+ARG="$1"
+if [[ "$ARG" == *.yaml || "$ARG" == *.yml || "$ARG" == */* ]]; then
+  [[ "$ARG" = /* ]] && VALUES_FILE="$ARG" || VALUES_FILE="$(pwd)/$ARG"
+else
+  VALUES_FILE="${PROJECT_DIR}/values-${ARG}.yaml"
+fi
+
+[[ ! -f "$VALUES_FILE" ]] && { echo "Error: values file not found: $VALUES_FILE" >&2; exit 1; }
+
+# ── Simple YAML field extractor ───────────────────────────────────────────────
+yaml_get() {
+  local key="$1" file="$2"
+  grep -E "^[[:space:]]*${key}[[:space:]]*:" "$file" \
+    | head -1 | sed "s/.*${key}[[:space:]]*:[[:space:]]*//" | tr -d '"' | tr -d "'"
+}
+
+# ── Extract credentials ───────────────────────────────────────────────────────
+TOKEN="$(grep -E 'ANTHROPIC_AUTH_TOKEN' "$VALUES_FILE" | awk '{print $2}' | tr -d '"' | tr -d "'")"
+[[ -z "${TOKEN:-}" ]] && { echo "Error: ANTHROPIC_AUTH_TOKEN not found in $VALUES_FILE" >&2; exit 1; }
+
+BASE_URL="$(grep -E 'ANTHROPIC_BASE_URL' "$VALUES_FILE" | awk '{print $2}' | tr -d '"' | tr -d "'")"
+BASE_URL="${BASE_URL:-https://api.anthropic.com/}"
+
+# ── Resolve image ─────────────────────────────────────────────────────────────
+CUSTOM_IMAGE="$(yaml_get 'customImage' "$VALUES_FILE")"
+if [[ -n "$CUSTOM_IMAGE" ]]; then
+  DOCKER_IMAGE="$CUSTOM_IMAGE"
+  echo "Using custom image: $DOCKER_IMAGE"
+else
+  REPO="$(yaml_get 'repository' "$VALUES_FILE")"; REPO="${REPO:-node}"
+  TAG="$(yaml_get 'tag' "$VALUES_FILE")";         TAG="${TAG:-lts}"
+  DOCKER_IMAGE="${REPO}:${TAG}"
+  echo "Using image: $DOCKER_IMAGE"
+fi
+
+# ── SIF file (cached locally) ─────────────────────────────────────────────────
+SIF_DIR="${CLAUDE_SIF_DIR:-$PROJECT_DIR}"
+SIF_NAME="${DOCKER_IMAGE//[:\/]/_}.sif"   # e.g. node_lts.sif
+SIF_PATH="${SIF_DIR}/${SIF_NAME}"
+
+if [[ ! -f "$SIF_PATH" ]]; then
+  echo "Building SIF image from docker://${DOCKER_IMAGE} → ${SIF_PATH}"
+  echo "(This may take a few minutes on first run.)"
+  apptainer build "$SIF_PATH" "docker://${DOCKER_IMAGE}"
+else
+  echo "Using cached SIF: $SIF_PATH"
+fi
+
+# ── Model env-vars ────────────────────────────────────────────────────────────
+MODEL="$(yaml_get 'model' "$VALUES_FILE")";                MODEL="${MODEL:-anthropic.claude-sonnet-4-5}"
+SMALL_FAST="$(yaml_get 'smallFastModel' "$VALUES_FILE")";  SMALL_FAST="${SMALL_FAST:-anthropic.claude-haiku-4-5}"
+OPUS="$(yaml_get 'defaultOpusModel' "$VALUES_FILE")";      OPUS="${OPUS:-anthropic.claude-opus-4-5}"
+HAIKU="$(yaml_get 'defaultHaikuModel' "$VALUES_FILE")";    HAIKU="${HAIKU:-anthropic.claude-haiku-4-5}"
+SONNET="$(yaml_get 'defaultSonnetModel' "$VALUES_FILE")";  SONNET="${SONNET:-anthropic.claude-sonnet-4-5}"
+
+# ── Parse mounts from values file ────────────────────────────────────────────
+# Produces "host:container:ro" or "host:container:rw" pairs for --bind
+parse_mounts() {
+  python3 - "$1" <<'PY'
+import sys, re
+
+lines = open(sys.argv[1]).readlines()
+in_mounts = False
+host = cont = perm = None
+
+for line in lines:
+    stripped = line.rstrip()
+    if re.match(r'^mounts\s*:', stripped):
+        in_mounts = True
+        continue
+    if not in_mounts:
+        continue
+    if re.match(r'^[a-zA-Z]', stripped):
+        break
+    m = re.match(r'\s*-\s*hostPath\s*:\s*(\S+)', stripped)
+    if m:
+        host = m.group(1)
+    m = re.match(r'\s*containerPath\s*:\s*(\S+)', stripped)
+    if m:
+        cont = m.group(1)
+    m = re.match(r'\s*permission\s*:\s*(\S+)', stripped)
+    if m:
+        perm = m.group(1).strip('"\'')
+    if host and cont:
+        mode = "ro" if perm == "ro" else "rw"
+        print(f"{host}:{cont}:{mode}")
+        host = cont = perm = None
+PY
+}
+
+BIND_ARGS=()
+while IFS= read -r pair; do
+  [[ -n "$pair" ]] && BIND_ARGS+=(--bind "$pair")
+done < <(parse_mounts "$VALUES_FILE")
+
+# ── Entrypoint ────────────────────────────────────────────────────────────────
+# For the default node image, bind-mount and exec the repo's entrypoint.sh.
+# Custom images carry their own entrypoint — just drop into a shell.
+if [[ -z "$CUSTOM_IMAGE" && -f "${PROJECT_DIR}/entrypoint.sh" ]]; then
+  BIND_ARGS+=(--bind "${PROJECT_DIR}/entrypoint.sh:/entrypoint.sh:ro")
+  EXEC_CMD=("/entrypoint.sh")
+else
+  EXEC_CMD=("/bin/bash")
+fi
+
+# ── Export env-vars so Apptainer picks them up ───────────────────────────────
+export APPTAINERENV_ANTHROPIC_AUTH_TOKEN="$TOKEN"
+export APPTAINERENV_ANTHROPIC_BASE_URL="$BASE_URL"
+export APPTAINERENV_ANTHROPIC_MODEL="$MODEL"
+export APPTAINERENV_ANTHROPIC_SMALL_FAST_MODEL="$SMALL_FAST"
+export APPTAINERENV_ANTHROPIC_DEFAULT_OPUS_MODEL="$OPUS"
+export APPTAINERENV_ANTHROPIC_DEFAULT_HAIKU_MODEL="$HAIKU"
+export APPTAINERENV_ANTHROPIC_DEFAULT_SONNET_MODEL="$SONNET"
+export APPTAINERENV_CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1
+export APPTAINERENV_DISABLE_TELEMETRY=1
+
+# ── Run ───────────────────────────────────────────────────────────────────────
+echo "Starting container..."
+apptainer run \
+  --containall \
+  --writable-tmpfs \
+  "${BIND_ARGS[@]+"${BIND_ARGS[@]}"}" \
+  "$SIF_PATH" \
+  "${EXEC_CMD[@]}"
